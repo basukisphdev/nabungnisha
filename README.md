@@ -13,9 +13,14 @@ Aplikasi PWA (*Progressive Web App*) mobile-first untuk memantau pengeluaran rek
    - Memisahkan nominal pokok dan **biaya admin** (`Biaya Transfer` / `Biaya Transaksi`) untuk mendeteksi "bocor halus".
 2. **Auto-Deteksi Tabungan Nikah (misal ke Superbank):**
    - Transfer keluar dari Mandiri ke tujuan yang mengandung kata kunci tabungan (default: `superbank`, `tabungan nikah`, `deposito`) otomatis dicatat sebagai **Setoran Tabungan Nikah**, bukan pengeluaran.
-3. **1-Klik Gajian Masuk:**
+3. **1-Klik Gajian Masuk & Jatah Harian (*Daily Safe-to-Spend*):**
    - Karena gaji masuk Mandiri tidak punya notifikasi email, tersedia tombol cepat **Gajian Masuk** dengan nominal gaji default yang bisa diedit kalau ada lembur/bonus.
-4. **Siap Jalan Lokal & Cloud Gratis:**
+   - Menghitung **Jatah Harian** otomatis sampai tanggal gajian berikutnya dan mendukung mode **Siklus Gajian** maupun **Bulan Kalender**.
+4. **Budget Kategori, Milestone Pos Nikah & Export CSV:**
+   - Pasang pagu budget per kategori pengeluaran, pecah target nikah menjadi pos-pos biaya (*Mahar, KUA, Catering, dll.*), dan ekspor transaksi ke file CSV.
+5. **UI/UX iPhone Native:**
+   - Dilengkapi **Dark Mode**, **Sensor Saldo (Privacy Mode)**, **Layar PIN Numpad**, **Input Nominal Bertitik**, serta *incremental sync* cepat untuk Vercel.
+6. **Siap Jalan Lokal & Cloud Gratis:**
    - Tanpa env Supabase, aplikasi otomatis memakai database JSON lokal (`data/local-db.json`) agar langsung bisa dicoba di laptop.
    - Siap di-deploy gratis ke **Vercel + Supabase + cron-job.org**.
 
@@ -38,7 +43,9 @@ Buka `http://localhost:3000` di browser (aktifkan mode mobile/iPhone di DevTools
 ## 2. Setup Database Gratis di Supabase
 
 1. Buat project gratis di [supabase.com](https://supabase.com).
-2. Buka menu **SQL Editor → New Query**, salin seluruh isi file [`supabase/schema.sql`](supabase/schema.sql) dan jalankan (**Run**).
+2. Buka menu **SQL Editor → New Query**:
+   - Jika database baru: salin seluruh isi [`supabase/schema.sql`](supabase/schema.sql) lalu **Run**.
+   - Jika memperbarui dari v1 ke v2: salin seluruh isi [`supabase/migration_v2.sql`](supabase/migration_v2.sql) lalu **Run**.
 3. Buka **Project Settings → API**, salin:
    - `Project URL` → isi ke `NEXT_PUBLIC_SUPABASE_URL`
    - `service_role` secret key → isi ke `SUPABASE_SERVICE_ROLE_KEY`

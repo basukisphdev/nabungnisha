@@ -10,6 +10,16 @@ create table if not exists public.settings (
   default_salary bigint not null default 5000000,
   payday_day integer not null default 25 check (payday_day >= 1 and payday_day <= 31),
   saving_keywords text[] not null default array['superbank', 'tabungan nikah', 'deposito'],
+  auto_saving_enabled boolean not null default true,
+  period_mode text not null default 'calendar' check (period_mode in ('calendar', 'payday')),
+  category_budgets jsonb not null default '{}'::jsonb,
+  wedding_milestones jsonb not null default '[
+    {"id":"mahar","name":"Mahar & Cincin","target":8000000},
+    {"id":"kua","name":"KUA & Administrasi","target":2000000},
+    {"id":"catering","name":"Catering","target":20000000},
+    {"id":"dekor","name":"Dekorasi & MUA","target":12000000},
+    {"id":"cadangan","name":"Dana Cadangan","target":8000000}
+  ]'::jsonb,
   last_synced_at timestamptz
 );
 
@@ -46,3 +56,7 @@ create table if not exists public.merchant_rules (
   category text not null,
   type text not null check (type in ('expense', 'saving'))
 );
+
+grant usage on schema public to service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;

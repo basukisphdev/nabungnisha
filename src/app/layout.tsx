@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { AppPreferencesProvider } from "@/components/AppPreferencesProvider";
 import { BottomNav } from "@/components/BottomNav";
 import { PinGate } from "@/components/PinGate";
 
@@ -36,16 +37,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="id">
-      <body className="min-h-dvh bg-slate-100 font-sans text-slate-900 antialiased">
-        <PinGate>
-          <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-slate-50 shadow-sm">
-            <main className="flex-1 pb-24 pt-[env(safe-area-inset-top)]">
-              {children}
-            </main>
-            <BottomNav />
-          </div>
-        </PinGate>
+    <html lang="id" suppressHydrationWarning>
+      <body className="min-h-dvh bg-slate-100 font-sans text-slate-900 antialiased dark:bg-black dark:text-slate-100">
+        <AppPreferencesProvider>
+          <PinGate>
+            <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-slate-50 shadow-sm dark:bg-slate-950">
+              <main className="flex-1 pb-24 pt-[env(safe-area-inset-top)]">
+                {children}
+              </main>
+              <BottomNav />
+            </div>
+          </PinGate>
+        </AppPreferencesProvider>
       </body>
     </html>
   );

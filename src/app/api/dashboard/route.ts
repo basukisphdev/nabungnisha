@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isAuthorizedApiRequest } from "@/lib/auth";
 import { buildDashboardSummary } from "@/lib/dashboard";
+import type { PeriodMode } from "@/lib/types";
 
 export async function GET(req: NextRequest) {
   if (!isAuthorizedApiRequest(req)) {
@@ -9,7 +10,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const month = req.nextUrl.searchParams.get("month") ?? undefined;
-    const summary = await buildDashboardSummary(month);
+    const modeParam = req.nextUrl.searchParams.get("mode");
+    const mode: PeriodMode | undefined =
+      modeParam === "calendar" || modeParam === "payday"
+        ? modeParam
+        : undefined;
+
+    const summary = await buildDashboardSummary(month, mode);
     return NextResponse.json(summary);
   } catch (err) {
     const message =

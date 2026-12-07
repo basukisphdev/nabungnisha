@@ -1,7 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isAuthorizedApiRequest } from "@/lib/auth";
-import { insertTransaction, listTransactions } from "@/lib/db";
-import type { TransactionSubType, TransactionType } from "@/lib/types";
+import { getSettings, insertTransaction, listTransactions } from "@/lib/db";
+import { getActivePeriodMonthKey, getPeriodBounds } from "@/lib/period";
+import type {
+  PeriodMode,
+  TransactionSubType,
+  TransactionType,
+} from "@/lib/types";
 
 export async function GET(req: NextRequest) {
   if (!isAuthorizedApiRequest(req)) {
@@ -9,12 +14,31 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const month = req.nextUrl.searchParams.get("month") ?? undefined;
+    const monthParam = req.nextUrl.searchParams.get("month") ?? undefined;
+    const modeParam = req.nextUrl.searchParams.get("mode");
     const typeParam = req.nextUrl.searchParams.get("type") ?? "all";
     const search = req.nextUrl.searchParams.get("search") ?? undefined;
 
+    const settings = await getSettings();
+    const periodMode: PeriodMode =
+      modeParam === "calendar" || modeParam === "payday"
+        ? modeParam
+        : settings.period_mode;
+
+    const resolvedMonth =
+      monthParam && /^\d{4}-\d{2}$/.test(monthParam)
+        ? monthParam
+        : getActivePeriodMonthKey(periodMode, settings.payday_day);
+
+    const bounds = getPeriodBounds(
+      resolvedMonth,
+      periodMode,
+      settings.payday_day
+    );
+
     const transactions = await listTransactions({
-      month: month || undefined,
+      startIso: bounds.startIso,
+      endIso: bounds.endIso,
       type:
         typeParam === "income" ||
         typeParam === "expense" ||
@@ -24,7 +48,12 @@ export async function GET(req: NextRequest) {
       search,
     });
 
-    return NextResponse.json({ transactions });
+    return NextResponse.json({
+      transactions,
+      month: resolvedMonth,
+      periodMode,
+      periodLabel: bounds.label,
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Gagal memuat transaksi.";

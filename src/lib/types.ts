@@ -12,6 +12,20 @@ export type TransactionSource = "email_mandiri" | "manual";
 
 export type StorageMode = "supabase" | "local";
 
+export type PeriodMode = "calendar" | "payday";
+
+export interface WeddingMilestone {
+  id: string;
+  name: string;
+  target: number;
+}
+
+export interface WeddingMilestoneStatus extends WeddingMilestone {
+  allocated: number;
+  completed: boolean;
+  progressPercent: number;
+}
+
 export interface Settings {
   id: number;
   wedding_target: number;
@@ -19,6 +33,10 @@ export interface Settings {
   default_salary: number;
   payday_day: number;
   saving_keywords: string[];
+  auto_saving_enabled: boolean;
+  period_mode: PeriodMode;
+  category_budgets: Record<string, number>;
+  wedding_milestones: WeddingMilestone[];
   last_synced_at: string | null;
 }
 
@@ -87,6 +105,8 @@ export interface CategoryBreakdownItem {
   total: number;
   count: number;
   percentage: number;
+  budget: number;
+  budgetPercent: number | null;
 }
 
 export interface MonthlyTrendItem {
@@ -105,6 +125,12 @@ export interface TopMerchantItem {
 
 export interface DashboardSummary {
   month: string;
+  periodMode: PeriodMode;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  daysUntilPayday: number;
+  dailySafeToSpend: number;
   storageMode: StorageMode;
   imapConfigured: boolean;
   pinEnabled: boolean;
@@ -113,6 +139,8 @@ export interface DashboardSummary {
   weddingProgressPercent: number;
   estimatedMonthsToGoal: number | null;
   estimatedGoalDateLabel: string | null;
+  weddingMilestones: WeddingMilestoneStatus[];
+  completedMilestonesCount: number;
   monthIncome: number;
   monthExpense: number;
   monthSaving: number;
@@ -122,6 +150,7 @@ export interface DashboardSummary {
   monthlyTrends: MonthlyTrendItem[];
   topMerchants: TopMerchantItem[];
   recentTransactions: Transaction[];
+  merchantRulesCount: number;
 }
 
 export const EXPENSE_CATEGORIES = [
@@ -139,3 +168,11 @@ export const ALL_CATEGORIES = [
   "Gaji",
   ...EXPENSE_CATEGORIES,
 ] as const;
+
+export const DEFAULT_WEDDING_MILESTONES: WeddingMilestone[] = [
+  { id: "mahar", name: "Mahar & Cincin", target: 8_000_000 },
+  { id: "kua", name: "KUA & Administrasi", target: 2_000_000 },
+  { id: "catering", name: "Catering", target: 20_000_000 },
+  { id: "dekor", name: "Dekorasi & MUA", target: 12_000_000 },
+  { id: "cadangan", name: "Dana Cadangan", target: 8_000_000 },
+];

@@ -234,3 +234,28 @@ test("Contoh 6: Transfer ke Superbank otomatis masuk Tabungan Nikah", () => {
     assert.equal(res.data.total_amount, 2002500);
   }
 });
+
+test("Contoh 7: Auto-tabungan dimatikan atau kata kunci kosong tetap jadi expense", () => {
+  const disabledRes = parseMandiriEmail(
+    CONTOH_6_SUPERBANK_SAVING,
+    ["superbank"],
+    [],
+    false
+  );
+  assert.equal(disabledRes.ok, true);
+  if (disabledRes.ok) {
+    assert.equal(disabledRes.data.type, "expense");
+    assert.equal(disabledRes.data.category, "Transfer");
+  }
+
+  const emptyKeywordsRes = parseMandiriEmail(
+    CONTOH_6_SUPERBANK_SAVING,
+    [],
+    [],
+    true
+  );
+  assert.equal(emptyKeywordsRes.ok, true);
+  if (emptyKeywordsRes.ok) {
+    assert.equal(emptyKeywordsRes.data.type, "expense");
+  }
+});

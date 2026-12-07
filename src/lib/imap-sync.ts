@@ -11,6 +11,7 @@ import { parseMandiriEmail } from "./mandiri-parser";
 import type { SyncResult } from "./types";
 
 const LIVIN_SENDER = "noreply.livin@bankmandiri.co.id";
+const MAX_UIDS_PER_SYNC = 40;
 
 export function isImapConfigured(): boolean {
   const user = process.env.GMAIL_USER?.trim();
@@ -18,7 +19,9 @@ export function isImapConfigured(): boolean {
   return Boolean(user && pass);
 }
 
-export async function syncMandiriEmails(daysBack = 60): Promise<SyncResult> {
+export async function syncMandiriEmails(
+  explicitDaysBack?: number
+): Promise<SyncResult> {
   const settings = await getSettings();
 
   if (!isImapConfigured()) {
@@ -41,6 +44,19 @@ export async function syncMandiriEmails(daysBack = 60): Promise<SyncResult> {
   const pass = process.env.GMAIL_APP_PASSWORD!.trim().replace(/\s+/g, "");
   const merchantRules = await getMerchantRules();
 
+  // Incremental sync: if no explicit daysBack and we synced before, look back from last_synced_at - 24h
+  let sinceDate: Date;
+  if (explicitDaysBack !== undefined && explicitDaysBack > 0) {
+    sinceDate = new Date(Date.now() - explicitDaysBack * 24 * 60 * 60 * 1000);
+  } else if (settings.last_synced_at) {
+    const lastSyncMs = new Date(settings.last_synced_at).getTime();
+    sinceDate = Number.isNaN(lastSyncMs)
+      ? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      : new Date(lastSyncMs - 24 * 60 * 60 * 1000);
+  } else {
+    sinceDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  }
+
   const client = new ImapFlow({
     host: "imap.gmail.com",
     port: 993,
@@ -60,7 +76,6 @@ export async function syncMandiriEmails(daysBack = 60): Promise<SyncResult> {
     const lock = await client.getMailboxLock("INBOX");
 
     try {
-      const sinceDate = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000);
       const uids = await client.search(
         {
           from: LIVIN_SENDER,
@@ -70,8 +85,9 @@ export async function syncMandiriEmails(daysBack = 60): Promise<SyncResult> {
       );
 
       if (uids && uids.length > 0) {
+        const targetUids = uids.slice(-MAX_UIDS_PER_SYNC);
         for await (const msg of client.fetch(
-          uids,
+          targetUids,
           { source: true, uid: true },
           { uid: true }
         )) {
@@ -94,7 +110,8 @@ export async function syncMandiriEmails(daysBack = 60): Promise<SyncResult> {
           const result = parseMandiriEmail(
             rawBody,
             settings.saving_keywords,
-            merchantRules
+            merchantRules,
+            settings.auto_saving_enabled
           );
 
           if (!result.ok) {
@@ -119,7 +136,8 @@ export async function syncMandiriEmails(daysBack = 60): Promise<SyncResult> {
 
     await client.logout();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Gagal terhubung ke Gmail IMAP.";
+    const msg =
+      err instanceof Error ? err.message : "Gagal terhubung ke Gmail IMAP.";
     return {
       ok: false,
       configured: true,

@@ -34,7 +34,8 @@ export async function POST(req: NextRequest) {
     const parsed = parseMandiriEmail(
       rawText,
       settings.saving_keywords,
-      merchantRules
+      merchantRules,
+      settings.auto_saving_enabled
     );
 
     if (!parsed.ok) {

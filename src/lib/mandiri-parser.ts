@@ -169,12 +169,10 @@ function normalizeLines(raw: string): string[] {
 
 export function parseRupiah(value: string | null | undefined): number {
   if (!value) return 0;
-  // Example: "Rp 16.000,00" or "Rp245.000,00" or "Rp 53.600"
   const match = value.match(/Rp\s*([0-9.,]+)/i);
   const numericPart = match ? match[1] : value.replace(/[^0-9.,]/g, "");
   if (!numericPart) return 0;
 
-  // Strip decimal part ",00" if present
   const withoutDecimal = numericPart.split(",")[0] ?? numericPart;
   const digitsOnly = withoutDecimal.replace(/\./g, "").replace(/[^0-9]/g, "");
   return digitsOnly ? Number.parseInt(digitsOnly, 10) : 0;
@@ -185,14 +183,12 @@ function extractFieldValue(lines: string[], labels: string[]): string | null {
     const line = lines[i];
     for (const label of labels) {
       const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      // Case 1: "Label<spaces/tab>Value" on the same line
       const sameLineRegex = new RegExp(`^${escaped}\\s+(.+)$`, "i");
       const sameLineMatch = line.match(sameLineRegex);
       if (sameLineMatch) {
         return sameLineMatch[1].trim();
       }
 
-      // Case 2: "Label" alone on a line, value on the next line
       const exactLabelRegex = new RegExp(`^${escaped}$`, "i");
       if (exactLabelRegex.test(line) && i + 1 < lines.length) {
         return lines[i + 1].trim();
@@ -217,7 +213,9 @@ function extractCounterpartyBlock(
   const block: string[] = [];
   for (let i = startIdx + 1; i < lines.length; i += 1) {
     const line = lines[i];
-    if (/^(Tanggal|Jam|Nominal|Jumlah|Biaya|Total|No\.?\s*Referensi)/i.test(line)) {
+    if (
+      /^(Tanggal|Jam|Nominal|Jumlah|Biaya|Total|No\.?\s*Referensi)/i.test(line)
+    ) {
       break;
     }
     block.push(line);
@@ -295,6 +293,7 @@ function classifyTransaction(params: {
   bankInfo: string;
   note: string;
   savingKeywords: string[];
+  autoSavingEnabled: boolean;
   merchantRules: MerchantRule[];
 }): { type: "expense" | "saving"; category: string } {
   const haystack =
@@ -310,14 +309,16 @@ function classifyTransaction(params: {
     }
   }
 
-  // 2. Check saving keywords (e.g., Superbank) -> auto Tabungan Nikah
-  for (const kw of params.savingKeywords) {
-    const cleaned = kw.trim().toLowerCase();
-    if (cleaned && haystack.includes(cleaned)) {
-      return {
-        type: "saving",
-        category: "Tabungan Nikah",
-      };
+  // 2. Check saving keywords when auto-saving is enabled
+  if (params.autoSavingEnabled) {
+    for (const kw of params.savingKeywords) {
+      const cleaned = kw.trim().toLowerCase();
+      if (cleaned && haystack.includes(cleaned)) {
+        return {
+          type: "saving",
+          category: "Tabungan Nikah",
+        };
+      }
     }
   }
 
@@ -344,13 +345,14 @@ function classifyTransaction(params: {
 export function parseMandiriEmail(
   rawTextOrHtml: string,
   savingKeywords: string[] = DEFAULT_SAVING_KEYWORDS,
-  merchantRules: MerchantRule[] = []
+  merchantRules: MerchantRule[] = [],
+  autoSavingEnabled = true
 ): ParsedMandiriEmail {
   const lines = normalizeLines(rawTextOrHtml);
   const fullText = lines.join("\n");
   const lower = fullText.toLowerCase();
 
-  // 1. Skip failed transactions (e.g., Contoh 5)
+  // 1. Skip failed transactions
   if (
     lower.includes("tidak berhasil") ||
     lower.includes("transaksi gagal") ||
@@ -369,7 +371,8 @@ export function parseMandiriEmail(
     return {
       ok: false,
       reason: "unrecognized_format",
-      message: "Format email bukan notifikasi transaksi Livin' by Mandiri yang didukung.",
+      message:
+        "Format email bukan notifikasi transaksi Livin' by Mandiri yang didukung.",
     };
   }
 
@@ -423,8 +426,8 @@ export function parseMandiriEmail(
     counterparty,
     bankInfo: bank_info,
     note,
-    savingKeywords:
-      savingKeywords.length > 0 ? savingKeywords : DEFAULT_SAVING_KEYWORDS,
+    savingKeywords,
+    autoSavingEnabled,
     merchantRules,
   });
 

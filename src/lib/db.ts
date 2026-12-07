@@ -2,14 +2,18 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type {
-  MerchantRule,
-  Settings,
-  StorageMode,
-  Transaction,
-  TransactionSource,
-  TransactionSubType,
-  TransactionType,
+import { isIsoInPeriod } from "./period";
+import {
+  DEFAULT_WEDDING_MILESTONES,
+  type MerchantRule,
+  type PeriodMode,
+  type Settings,
+  type StorageMode,
+  type Transaction,
+  type TransactionSource,
+  type TransactionSubType,
+  type TransactionType,
+  type WeddingMilestone,
 } from "./types";
 
 interface LocalDbSchema {
@@ -20,6 +24,8 @@ interface LocalDbSchema {
 
 export interface ListTransactionsFilter {
   month?: string; // YYYY-MM in Asia/Jakarta
+  startIso?: string;
+  endIso?: string;
   type?: TransactionType | "all";
   search?: string;
 }
@@ -57,6 +63,10 @@ const DEFAULT_SETTINGS: Settings = {
   default_salary: 5_000_000,
   payday_day: 25,
   saving_keywords: ["superbank", "tabungan nikah", "deposito"],
+  auto_saving_enabled: true,
+  period_mode: "calendar",
+  category_budgets: {},
+  wedding_milestones: DEFAULT_WEDDING_MILESTONES,
   last_synced_at: null,
 };
 
@@ -81,6 +91,65 @@ function getSupabase(): SupabaseClient {
   return cachedSupabase;
 }
 
+function normalizeBudgets(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const num = Number(v);
+    if (k.trim() && Number.isFinite(num) && num >= 0) {
+      result[k] = Math.round(num);
+    }
+  }
+  return result;
+}
+
+function normalizeMilestones(raw: unknown): WeddingMilestone[] {
+  if (!Array.isArray(raw)) return DEFAULT_WEDDING_MILESTONES;
+  const cleaned: WeddingMilestone[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i] as Partial<WeddingMilestone> | null;
+    if (!item || typeof item !== "object") continue;
+    const name = String(item.name ?? "").trim();
+    const target = Math.max(0, Math.round(Number(item.target ?? 0)));
+    if (!name) continue;
+    cleaned.push({
+      id: String(item.id ?? `pos-${i + 1}`).trim() || `pos-${i + 1}`,
+      name,
+      target,
+    });
+  }
+  return cleaned;
+}
+
+function normalizeSettings(row: Partial<Settings> | null | undefined): Settings {
+  const periodMode: PeriodMode =
+    row?.period_mode === "payday" ? "payday" : "calendar";
+
+  return {
+    id: 1,
+    wedding_target: Number(row?.wedding_target ?? DEFAULT_SETTINGS.wedding_target),
+    monthly_saving_target: Number(
+      row?.monthly_saving_target ?? DEFAULT_SETTINGS.monthly_saving_target
+    ),
+    default_salary: Number(row?.default_salary ?? DEFAULT_SETTINGS.default_salary),
+    payday_day: Number(row?.payday_day ?? DEFAULT_SETTINGS.payday_day),
+    saving_keywords: Array.isArray(row?.saving_keywords)
+      ? row.saving_keywords
+      : DEFAULT_SETTINGS.saving_keywords,
+    auto_saving_enabled:
+      typeof row?.auto_saving_enabled === "boolean"
+        ? row.auto_saving_enabled
+        : DEFAULT_SETTINGS.auto_saving_enabled,
+    period_mode: periodMode,
+    category_budgets: normalizeBudgets(row?.category_budgets),
+    wedding_milestones:
+      row?.wedding_milestones !== undefined
+        ? normalizeMilestones(row.wedding_milestones)
+        : DEFAULT_SETTINGS.wedding_milestones,
+    last_synced_at: row?.last_synced_at ?? null,
+  };
+}
+
 function readLocalDb(): LocalDbSchema {
   if (!existsSync(LOCAL_DB_PATH)) {
     const initial: LocalDbSchema = {
@@ -96,13 +165,7 @@ function readLocalDb(): LocalDbSchema {
     const raw = readFileSync(LOCAL_DB_PATH, "utf-8");
     const parsed = JSON.parse(raw) as Partial<LocalDbSchema>;
     return {
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...(parsed.settings ?? {}),
-        saving_keywords: Array.isArray(parsed.settings?.saving_keywords)
-          ? parsed.settings.saving_keywords
-          : DEFAULT_SETTINGS.saving_keywords,
-      },
+      settings: normalizeSettings(parsed.settings),
       transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
       merchant_rules: Array.isArray(parsed.merchant_rules)
         ? parsed.merchant_rules
@@ -144,23 +207,6 @@ export function getCurrentJakartaMonthKey(): string {
   return toJakartaMonthKey(new Date().toISOString());
 }
 
-function normalizeSettings(row: Partial<Settings> | null | undefined): Settings {
-  return {
-    id: 1,
-    wedding_target: Number(row?.wedding_target ?? DEFAULT_SETTINGS.wedding_target),
-    monthly_saving_target: Number(
-      row?.monthly_saving_target ?? DEFAULT_SETTINGS.monthly_saving_target
-    ),
-    default_salary: Number(row?.default_salary ?? DEFAULT_SETTINGS.default_salary),
-    payday_day: Number(row?.payday_day ?? DEFAULT_SETTINGS.payday_day),
-    saving_keywords:
-      Array.isArray(row?.saving_keywords) && row.saving_keywords.length > 0
-        ? row.saving_keywords
-        : DEFAULT_SETTINGS.saving_keywords,
-    last_synced_at: row?.last_synced_at ?? null,
-  };
-}
-
 export async function getSettings(): Promise<Settings> {
   if (getStorageMode() === "local") {
     return readLocalDb().settings;
@@ -178,13 +224,40 @@ export async function getSettings(): Promise<Settings> {
   }
 
   if (!data) {
+    const v1Fallback = {
+      id: 1,
+      wedding_target: DEFAULT_SETTINGS.wedding_target,
+      monthly_saving_target: DEFAULT_SETTINGS.monthly_saving_target,
+      default_salary: DEFAULT_SETTINGS.default_salary,
+      payday_day: DEFAULT_SETTINGS.payday_day,
+      saving_keywords: DEFAULT_SETTINGS.saving_keywords,
+      last_synced_at: null,
+    };
+
     const { data: inserted, error: insertError } = await supabase
       .from("settings")
       .upsert(DEFAULT_SETTINGS, { onConflict: "id" })
       .select("*")
       .single();
+
     if (insertError) {
-      throw new Error(`Gagal inisialisasi settings Supabase: ${insertError.message}`);
+      if (
+        insertError.message.includes("column") ||
+        insertError.message.includes("schema cache")
+      ) {
+        const { data: v1Row, error: v1Err } = await supabase
+          .from("settings")
+          .upsert(v1Fallback, { onConflict: "id" })
+          .select("*")
+          .single();
+        if (v1Err) {
+          throw new Error(`Gagal inisialisasi settings Supabase: ${v1Err.message}`);
+        }
+        return normalizeSettings(v1Row);
+      }
+      throw new Error(
+        `Gagal inisialisasi settings Supabase: ${insertError.message}`
+      );
     }
     return normalizeSettings(inserted);
   }
@@ -197,23 +270,22 @@ export async function updateSettings(
 ): Promise<Settings> {
   if (getStorageMode() === "local") {
     const db = readLocalDb();
-    const updated: Settings = {
+    const updated = normalizeSettings({
       ...db.settings,
       ...patch,
       id: 1,
-      saving_keywords: patch.saving_keywords ?? db.settings.saving_keywords,
-    };
+    });
     db.settings = updated;
     writeLocalDb(db);
     return updated;
   }
 
   const current = await getSettings();
-  const nextSettings: Settings = {
+  const nextSettings = normalizeSettings({
     ...current,
     ...patch,
     id: 1,
-  };
+  });
 
   const supabase = getSupabase();
   const { data, error } = await supabase
@@ -223,6 +295,38 @@ export async function updateSettings(
     .single();
 
   if (error) {
+    // Fallback if user hasn't executed supabase/migration_v2.sql yet
+    if (
+      error.message.includes("column") ||
+      error.message.includes("schema cache")
+    ) {
+      const v1Payload = {
+        id: 1,
+        wedding_target: nextSettings.wedding_target,
+        monthly_saving_target: nextSettings.monthly_saving_target,
+        default_salary: nextSettings.default_salary,
+        payday_day: nextSettings.payday_day,
+        saving_keywords: nextSettings.saving_keywords,
+        last_synced_at: nextSettings.last_synced_at,
+      };
+      const { data: v1Data, error: v1Error } = await supabase
+        .from("settings")
+        .upsert(v1Payload, { onConflict: "id" })
+        .select("*")
+        .single();
+      if (v1Error) {
+        throw new Error(
+          `Gagal memperbarui settings Supabase: ${v1Error.message}`
+        );
+      }
+      return normalizeSettings({
+        ...v1Data,
+        auto_saving_enabled: nextSettings.auto_saving_enabled,
+        period_mode: nextSettings.period_mode,
+        category_budgets: nextSettings.category_budgets,
+        wedding_milestones: nextSettings.wedding_milestones,
+      });
+    }
     throw new Error(`Gagal memperbarui settings Supabase: ${error.message}`);
   }
 
@@ -270,7 +374,11 @@ export async function listTransactions(
     items = items.filter((item) => item.type === filter.type);
   }
 
-  if (filter.month) {
+  if (filter.startIso && filter.endIso) {
+    items = items.filter((item) =>
+      isIsoInPeriod(item.occurred_at, filter.startIso!, filter.endIso!)
+    );
+  } else if (filter.month) {
     items = items.filter(
       (item) => toJakartaMonthKey(item.occurred_at) === filter.month
     );
@@ -370,9 +478,13 @@ export async function insertTransaction(
 
 export async function insertTransactionsIgnoreDuplicates(
   inputs: CreateTransactionInput[]
-): Promise<{ inserted: number; skippedDuplicate: number }> {
+): Promise<{
+  inserted: number;
+  skippedDuplicate: number;
+  insertedTransactions: Transaction[];
+}> {
   if (inputs.length === 0) {
-    return { inserted: 0, skippedDuplicate: 0 };
+    return { inserted: 0, skippedDuplicate: 0, insertedTransactions: [] };
   }
 
   if (getStorageMode() === "local") {
@@ -380,7 +492,7 @@ export async function insertTransactionsIgnoreDuplicates(
     const existingRefs = new Set(
       db.transactions.map((t) => t.reference_no).filter(Boolean)
     );
-    let inserted = 0;
+    const insertedTransactions: Transaction[] = [];
     let skippedDuplicate = 0;
 
     for (const input of inputs) {
@@ -414,16 +526,20 @@ export async function insertTransactionsIgnoreDuplicates(
       };
 
       db.transactions.push(record);
+      insertedTransactions.push(record);
       if (input.reference_no) {
         existingRefs.add(input.reference_no);
       }
-      inserted += 1;
     }
 
-    if (inserted > 0) {
+    if (insertedTransactions.length > 0) {
       writeLocalDb(db);
     }
-    return { inserted, skippedDuplicate };
+    return {
+      inserted: insertedTransactions.length,
+      skippedDuplicate,
+      insertedTransactions,
+    };
   }
 
   const supabase = getSupabase();
@@ -481,21 +597,31 @@ export async function insertTransactionsIgnoreDuplicates(
   }
 
   if (toInsert.length === 0) {
-    return { inserted: 0, skippedDuplicate };
+    return { inserted: 0, skippedDuplicate, insertedTransactions: [] };
   }
 
   const { data: insertedRows, error: upsertError } = await supabase
     .from("transactions")
     .upsert(toInsert, { onConflict: "reference_no", ignoreDuplicates: true })
-    .select("id");
+    .select("*");
 
   if (upsertError) {
     throw new Error(`Gagal simpan batch transaksi: ${upsertError.message}`);
   }
 
+  const normalized: Transaction[] = (insertedRows ?? []).map((row) => ({
+    ...row,
+    amount: Number(row.amount),
+    fee: Number(row.fee ?? 0),
+    total_amount: Number(row.total_amount),
+    bank_info: row.bank_info ?? "",
+    note: row.note ?? "",
+  }));
+
   return {
-    inserted: insertedRows?.length ?? toInsert.length,
+    inserted: normalized.length,
     skippedDuplicate,
+    insertedTransactions: normalized,
   };
 }
 
@@ -668,4 +794,22 @@ export async function upsertMerchantRule(input: {
     throw new Error(`Gagal menyimpan merchant_rule: ${error.message}`);
   }
   return data as MerchantRule;
+}
+
+export async function deleteMerchantRule(id: string): Promise<boolean> {
+  if (getStorageMode() === "local") {
+    const db = readLocalDb();
+    const before = db.merchant_rules.length;
+    db.merchant_rules = db.merchant_rules.filter((r) => r.id !== id);
+    if (db.merchant_rules.length === before) return false;
+    writeLocalDb(db);
+    return true;
+  }
+
+  const supabase = getSupabase();
+  const { error } = await supabase.from("merchant_rules").delete().eq("id", id);
+  if (error) {
+    throw new Error(`Gagal menghapus merchant_rule: ${error.message}`);
+  }
+  return true;
 }

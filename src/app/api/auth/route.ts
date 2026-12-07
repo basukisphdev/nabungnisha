@@ -10,7 +10,15 @@ import {
 export async function GET() {
   const pinEnabled = isPinEnabled();
   const authenticated = await isAuthenticatedServer();
-  return NextResponse.json({ pinEnabled, authenticated });
+  const configuredPin = process.env.APP_PIN?.trim() ?? "";
+  return NextResponse.json(
+    {
+      pinEnabled,
+      authenticated,
+      pinLength: configuredPin.length || 6,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -34,7 +42,7 @@ export async function POST(req: NextRequest) {
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: 60 * 60 * 24 * 7,
   });
   return res;
 }
